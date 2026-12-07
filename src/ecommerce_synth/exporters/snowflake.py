@@ -404,7 +404,7 @@ class SnowflakeExporter(BaseExporter):
 
         conn = self._get_connection()
         if chunk_idx == 0:
-            if table_name in self.ddl_gen.tables:
+            if table_name in self.ddl_gen.all_tables:
                 create_sql = self.ddl_gen.generate_create_table_sql(
                     table_name=table_name,
                     dialect="snowflake",
@@ -418,6 +418,18 @@ class SnowflakeExporter(BaseExporter):
                 auto_create = True
         else:
             auto_create = False
+
+        # Format Polars Date/Datetime columns as ISO strings so Snowflake COPY INTO
+        # casts cleanly to DATE/TIMESTAMP_NTZ without epoch-unit variant errors.
+        import polars as pl
+        cast_exprs = []
+        for col_name, dtype in df.schema.items():
+            if dtype == pl.Date:
+                cast_exprs.append(pl.col(col_name).dt.strftime("%Y-%m-%d"))
+            elif isinstance(dtype, pl.Datetime):
+                cast_exprs.append(pl.col(col_name).dt.strftime("%Y-%m-%d %H:%M:%S%.6f"))
+        if cast_exprs:
+            df = df.with_columns(cast_exprs)
 
         write_pandas(
             conn=conn,
@@ -435,7 +447,7 @@ class SnowflakeExporter(BaseExporter):
         created_views: list[str] = []
         try:
             for table_name in loaded_tables:
-                if table_name in self.ddl_gen.tables:
+                if table_name in self.ddl_gen.all_tables:
                     for fk_sql in self.ddl_gen.generate_foreign_keys_sql(
                         table_name=table_name,
                         dialect="snowflake",

@@ -71,6 +71,7 @@ def test_snowflake_export_mocked(sample_data_dir: Path) -> None:
     mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
 
     exporter._conn = mock_conn
+    exporter._stream_rows = 0
 
     mock_snow = MagicMock()
     mock_snow.connect.return_value = mock_conn
@@ -132,6 +133,46 @@ def test_snowflake_discover_connection_name(sample_data_dir: Path) -> None:
         # 5. When no connections exist
         mock_cm_mod.CONFIG_MANAGER.get.return_value = {}
         assert exporter._discover_connection_name() is None
+
+
+def test_snowflake_ingest_chunk_formats_dates(sample_data_dir: Path) -> None:
+    from datetime import date, datetime
+    import polars as pl
+
+    config = ExportConfig(
+        target="snowflake",
+        data_dir=sample_data_dir,
+        database="ANALYTICS_DB",
+        schema_name="ECOMMERCE",
+    )
+    exporter = SnowflakeExporter(config)
+    mock_conn = MagicMock()
+    mock_cursor = MagicMock()
+    mock_conn.cursor.return_value.__enter__.return_value = mock_cursor
+    exporter._conn = mock_conn
+    exporter._stream_rows = 0
+
+    mock_pandas_tools = MagicMock()
+    mock_snow_connector = MagicMock()
+    mock_snow_connector.pandas_tools = mock_pandas_tools
+
+    df = pl.DataFrame({
+        "product_id": ["P-1"],
+        "launch_date": [date(2023, 5, 1)],
+        "updated_at": [datetime(2023, 5, 1, 14, 30, 0)],
+    })
+
+    with patch.dict(sys.modules, {
+        "snowflake": MagicMock(connector=mock_snow_connector),
+        "snowflake.connector": mock_snow_connector,
+        "snowflake.connector.pandas_tools": mock_pandas_tools,
+    }):
+        exporter.ingest_chunk("products", df, 0)
+
+    mock_pandas_tools.write_pandas.assert_called_once()
+    passed_pdf = mock_pandas_tools.write_pandas.call_args.kwargs["df"]
+    assert passed_pdf["launch_date"].iloc[0] == "2023-05-01"
+    assert passed_pdf["updated_at"].iloc[0] == "2023-05-01 14:30:00.000000"
 
 
 
